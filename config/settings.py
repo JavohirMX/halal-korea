@@ -732,6 +732,14 @@ MONITORING_RETENTION_DAYS = config(
     "MONITORING_RETENTION_DAYS", default=7, cast=int
 )  # 7 days retention for small site
 
+# Backup & Housekeeping Retention
+BACKUP_RETENTION_COUNT = config("BACKUP_RETENTION_COUNT", default=3, cast=int)
+PRAYER_CACHE_RETENTION_DAYS = config("PRAYER_CACHE_RETENTION_DAYS", default=2, cast=int)
+SYSTEM_METRIC_RETENTION_DAYS = config("SYSTEM_METRIC_RETENTION_DAYS", default=90, cast=int)
+SECURITY_EVENT_RETENTION_DAYS = config("SECURITY_EVENT_RETENTION_DAYS", default=90, cast=int)
+ADMIN_NOTIFICATION_RETENTION_DAYS = config("ADMIN_NOTIFICATION_RETENTION_DAYS", default=30, cast=int)
+SEARCH_QUERY_RETENTION_DAYS = config("SEARCH_QUERY_RETENTION_DAYS", default=90, cast=int)
+
 # Health Check Thresholds (can be overridden via AlertRules in database)
 MONITORING_HEALTH_MIN_REQUESTS = config(
     "MONITORING_HEALTH_MIN_REQUESTS", default=10, cast=int

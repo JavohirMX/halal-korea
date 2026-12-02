@@ -7,12 +7,13 @@ This project implements an automated database backup system for the Halal Korea 
 ## Features
 
 ### Core Functionality
-- **Automated PostgreSQL backups** using `pg_dump`
-- **Change detection** via file size comparison
-- **Telegram integration** for backup delivery
-- **Local retention policy** (keeps last 3 backups)
+- **Automated PostgreSQL backups** using `pg_dump` streamed directly into gzip compression (`backup_database`)
+- **Automated media backups** archiving `MEDIA_ROOT` into `.tar.gz` with manifest-based change detection (`backup_media`)
+- **Change detection** via gzipped size comparison (DB) and SHA-256 file manifest (media)
+- **Telegram integration** for backup delivery (`--local-only` skips Telegram upload)
+- **Local retention policy** (keeps last 3 backups per type, configurable via `BACKUP_RETENTION_COUNT`)
 - **Compression** using gzip to minimize file size
-- **Error notifications** sent to Telegram
+- **Error notifications** sent to Telegram (with automatic cleanup of partial backup files)
 - **Comprehensive logging** of all backup operations
 
 ### Smart Backup Logic
@@ -119,30 +120,24 @@ python manage.py backup_database
 
 ## Scheduling
 
-### Cron Job Setup
+### Docker Compose Cron Service (Recommended)
 
-For daily automated backups, set up a cron job:
+Scheduled backups, session pruning (`clearsessions`), data housekeeping (`cleanup_old_data`), and monitoring tasks run automatically in the `cron` service defined in `docker-compose.yaml` using `supercronic` and `deploy/crontab` (`CRON_TZ=Asia/Seoul`):
 
-1. **Open crontab**:
-   ```bash
-   crontab -e
-   ```
+- `02:00 KST` daily: `python manage.py backup_database`
+- `02:30 KST` daily: `python manage.py backup_media`
+- `03:00 KST` daily: `python manage.py clearsessions`
+- `03:15 KST` daily: `python manage.py cleanup_old_data`
+- Hourly / 5-min / 08:00 KST: `aggregate_metrics --cleanup`, `check_alerts`, `check_monitoring_health --alert`, `send_daily_digest`
 
-2. **Add daily backup at 2:00 AM**:
-   ```bash
-   0 2 * * * cd /path/to/your/project && python manage.py backup_database >> logs/backup.log 2>&1
-   ```
+### Manual / Host Cron Fallback
 
-3. **Verify cron job**:
-   ```bash
-   crontab -l
-   ```
+If running outside Docker, set up a host crontab (`crontab -e`):
 
-### Alternative Scheduling Options
-
-- **Weekly backups**: `0 2 * * 0` (Sunday at 2 AM)
-- **Multiple daily**: `0 2,14 * * *` (2 AM and 2 PM)
-- **Custom timing**: Adjust hour/minute as needed
+```cron
+0 2 * * * cd /path/to/your/project && python manage.py backup_database >> logs/backup.log 2>&1
+30 2 * * * cd /path/to/your/project && python manage.py backup_media >> logs/backup.log 2>&1
+```
 
 ## Usage
 
@@ -153,17 +148,25 @@ The backup system is managed through Django's management command:
 ```bash
 # Standard backup (only sends if changes detected)
 python manage.py backup_database
+python manage.py backup_media
 
 # Force backup (always creates and sends)
 python manage.py backup_database --force
+python manage.py backup_media --force
+
+# Local-only backup (skips Telegram upload)
+python manage.py backup_database --local-only
+python manage.py backup_media --local-only
 
 # Help and options
 python manage.py backup_database --help
+python manage.py backup_media --help
 ```
 
 ### Command Options
 
 - `--force`: Force backup creation even if no changes detected
+- `--local-only`: Create local backup without sending to Telegram
 - `--help`: Display help information
 
 ### Manual Testing

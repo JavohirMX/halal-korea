@@ -44,6 +44,21 @@ services:
     expose:
       - "8081"
 
+  cron:
+    build: .
+    command: supercronic /app/deploy/crontab
+    restart: unless-stopped
+    volumes:
+      - .:/app
+      - ./media:/app/media
+    env_file:
+      - .env
+    environment:
+      TZ: Asia/Seoul
+    depends_on:
+      - db
+      - telegram-bot-api
+
 volumes:
   postgres_data:
   telegram-bot-api-data:
