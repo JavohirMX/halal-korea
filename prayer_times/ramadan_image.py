@@ -153,7 +153,7 @@ def _load_inter(weight="regular", size=14, lang="en"):
         try:
             return ImageFont.truetype(kr_path, scaled_size)
         except (OSError, IOError):
-            pass
+            logger.warning("Korean font not available at %s; falling back", kr_path)
 
     paths = {
         "regular": INTER_REGULAR,
@@ -166,9 +166,11 @@ def _load_inter(weight="regular", size=14, lang="en"):
     try:
         return ImageFont.truetype(path, scaled_size)
     except (OSError, IOError):
+        logger.warning("Font not available at %s; falling back to %s", path, fallback)
         try:
             return ImageFont.truetype(fallback, scaled_size)
         except (OSError, IOError):
+            logger.warning("Fallback font not available at %s; using Pillow default", fallback)
             return ImageFont.load_default()
 
 
@@ -178,9 +180,11 @@ def _load_arabic(bold=False, size=18):
     try:
         return ImageFont.truetype(path, scaled_size)
     except (OSError, IOError):
+        logger.warning("Arabic font not available at %s; falling back to DejaVu", path)
         try:
             return ImageFont.truetype(DEJAVU_REGULAR, scaled_size)
         except (OSError, IOError):
+            logger.warning("DejaVu font not available; using Pillow default")
             return ImageFont.load_default()
 
 
