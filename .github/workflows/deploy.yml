@@ -34,6 +34,12 @@ jobs:
             echo "Collecting static files..."
             docker-compose exec -T web python manage.py collectstatic --noinput
             
+            echo "Compiling translation messages..."
+            docker-compose exec -T web python manage.py compilemessages -l ko -l uz
+            
+            echo "Restarting web to reload compiled translations..."
+            docker-compose restart web
+            
             echo "Deployment completed successfully!"
           else
             echo "Web container failed to start"
