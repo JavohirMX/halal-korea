@@ -37,11 +37,20 @@ db.sqlite3-journal
 ehthumbs.db
 Thumbs.db
 
-# Testing
+# Testing & linting
 .coverage
 .pytest_cache
+.ruff_cache/
 .tox
 htmlcov
+
+# Runtime, local data & backups
+backups/
+local_data/
+logs/
+staticfiles/
+.sentry-issues/
+fullplaces.json
 
 # Documentation
 *.md

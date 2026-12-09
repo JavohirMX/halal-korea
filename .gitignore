@@ -94,7 +94,9 @@ yarn-error.log
 
 # Project specific
 backups/
+local_data/
 logs/backup.log
+.ruff_cache/
 
 # Misc
 *.swp
