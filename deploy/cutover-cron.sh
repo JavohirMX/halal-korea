@@ -31,6 +31,9 @@ fi
 echo "Validating the container crontab..."
 docker-compose exec -T cron supercronic -test /app/deploy/crontab
 
+echo "Clearing cached Ramadan timetable images..."
+docker-compose exec -T web python manage.py shell -c "from django.core.cache import cache; print(f'Cleared {cache.delete_pattern(\"*ramadan_img*\")} Ramadan image cache entries')" || echo "Ramadan image cache clear skipped"
+
 if ! crontab -l 2>/dev/null | grep -q 'halal-korea'; then
   echo "No legacy halal-korea host cron entries found. Nothing to remove."
   exit 0
