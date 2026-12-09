@@ -660,7 +660,6 @@ msgid "Active Users"
 msgstr "활성 사용자"
 
 #: places/templates/places/about.html:240
-#: places/templates/places/place_detail.html:362
 msgid "Important Notice"
 msgstr "중요한 안내"
 
@@ -2098,14 +2097,13 @@ msgstr "즐겨찾기에 추가"
 msgid "Share this place"
 msgstr "이 장소 공유하기"
 
-#: places/templates/places/place_detail.html:366
-#: places/templates/places/place_detail.html:388
-msgid "This place has been added by our community. While we strive to maintain accurate information, we recommend verifying the halal status directly with the establishment before visiting."
-msgstr "이 장소는 저희 커뮤니티가 추가한 것입니다. 정확한 정보를 유지하기 위해 최선을 다하고 있지만, 방문하기 전에 시설에서 직접 할랄 상태를 확인하는 것을 권장합니다."
+#: places/templates/places/place_detail.html:607
+msgid "Community-listed · Verify halal status before visiting"
+msgstr "커뮤니티 등록 · 방문 전 할랄 여부 확인"
 
-#: places/templates/places/place_detail.html:388
-msgid "Important Notice:"
-msgstr "중요한 안내:"
+#: places/templates/places/place_detail.html:614
+msgid "This listing was contributed by the community. Please confirm halal status directly with the establishment before visiting."
+msgstr "이 장소는 커뮤니티가 등록한 정보입니다. 방문 전 매장에서 직접 할랄 여부를 확인해 주세요."
 
 #: places/templates/places/place_detail.html:408
 msgid "review"

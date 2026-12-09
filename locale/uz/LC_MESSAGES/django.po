@@ -661,7 +661,6 @@ msgid "Active Users"
 msgstr "Faol foydalanuvchilar"
 
 #: places/templates/places/about.html:240
-#: places/templates/places/place_detail.html:362
 msgid "Important Notice"
 msgstr "Muhim eslatma"
 
@@ -2099,14 +2098,13 @@ msgstr "Sevimlilarga qo'shildi"
 msgid "Share this place"
 msgstr "Bu joyni ulashish"
 
-#: places/templates/places/place_detail.html:366
-#: places/templates/places/place_detail.html:388
-msgid "This place has been added by our community. While we strive to maintain accurate information, we recommend verifying the halal status directly with the establishment before visiting."
-msgstr "Bu joy jamiyatimiz tomonidan qo'shilgan. Aniq ma'lumotlarni saqlash uchun har qanday sa'y-harakatni qilgan bo'lsak ham, tashrif buyurishdan oldin halol holatini to'g'ridan-to'g'ri muassasa bilan tekshirishni tavsiya qilamiz."
+#: places/templates/places/place_detail.html:607
+msgid "Community-listed · Verify halal status before visiting"
+msgstr "Jamiyat qo'shgan · Tashrifdan oldin halol holatini tekshiring"
 
-#: places/templates/places/place_detail.html:388
-msgid "Important Notice:"
-msgstr "Muhim eslatma:"
+#: places/templates/places/place_detail.html:614
+msgid "This listing was contributed by the community. Please confirm halal status directly with the establishment before visiting."
+msgstr "Ushbu joy jamiyat tomonidan qo'shilgan. Tashrif buyurishdan oldin halol holatini bevosita muassasa bilan tekshirib oling."
 
 #: places/templates/places/place_detail.html:408
 msgid "review"
