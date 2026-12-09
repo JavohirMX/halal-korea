@@ -6,7 +6,7 @@ import csv
 import json
 import io
 from typing import List, Dict, Any, Optional, Tuple
-from datetime import datetime, date
+from datetime import datetime, date, time
 from decimal import Decimal
 from django.contrib.gis.geos import Point
 from django.db import transaction
@@ -100,9 +100,35 @@ class PlaceImporter:
         "temporary_closure_reason",
     ]
 
-    # Valid categories
+    # Valid categories & statuses
     VALID_CATEGORIES = [choice[0] for choice in HalalPlace.CATEGORY_CHOICES]
     VALID_STATUSES = [choice[0] for choice in HalalPlace.STATUS_CHOICES]
+
+    # Day name/index mappings for business hours normalization
+    DAY_KEY_MAP = {
+        "0": 0,
+        "monday": 0,
+        "mon": 0,
+        "1": 1,
+        "tuesday": 1,
+        "tue": 1,
+        "2": 2,
+        "wednesday": 2,
+        "wed": 2,
+        "3": 3,
+        "thursday": 3,
+        "thu": 3,
+        "4": 4,
+        "friday": 4,
+        "fri": 4,
+        "5": 5,
+        "saturday": 5,
+        "sat": 5,
+        "6": 6,
+        "sunday": 6,
+        "sun": 6,
+    }
+    DAY_NAMES = dict(BusinessHours.DAY_CHOICES)
 
     def __init__(self, user=None, dry_run=False, update_existing=True):
         """
@@ -282,12 +308,24 @@ class PlaceImporter:
             )
             return
 
+        # Validate business_hours if provided
+        parsed_hours = None
+        if data.get("business_hours") is not None:
+            try:
+                parsed_hours = self._parse_business_hours(data["business_hours"])
+            except ValueError as e:
+                self.result.add_error(row_num, "business_hours", str(e), data)
+                self.result.add_row_detail(
+                    row_num, name, "validate", "error", str(e)
+                )
+                return
+
         # Check for existing place
         existing = self._find_existing_place(data)
 
         if existing:
             # Check for changes
-            changes = self._get_place_changes(existing, data)
+            changes = self._get_place_changes(existing, data, parsed_hours=parsed_hours)
 
             if not changes:
                 # No-op: no changes detected
@@ -325,6 +363,8 @@ class PlaceImporter:
                     for field, value in place_fields.items():
                         setattr(existing, field, value)
                     existing.save()
+                    if parsed_hours is not None:
+                        self._save_business_hours(existing, parsed_hours)
                     self.result.updated_count += 1
                     self.result.add_row_detail(
                         row_num,
@@ -353,6 +393,8 @@ class PlaceImporter:
             try:
                 with transaction.atomic():
                     place = HalalPlace.objects.create(**place_fields)
+                    if parsed_hours is not None:
+                        self._save_business_hours(place, parsed_hours)
                     self.result.created_count += 1
                     self.result.add_row_detail(
                         row_num, name, "create", "success", "Created successfully"
@@ -362,7 +404,10 @@ class PlaceImporter:
                 self.result.add_row_detail(row_num, name, "create", "error", str(e))
 
     def _get_place_changes(
-        self, existing: HalalPlace, data: Dict[str, Any]
+        self,
+        existing: HalalPlace,
+        data: Dict[str, Any],
+        parsed_hours: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Dict[str, Any]]:
         """
         Compare existing place with new data and return dict of changes.
@@ -447,7 +492,180 @@ class PlaceImporter:
                 "new": sorted(new_photos) if new_photos else None,
             }
 
+        # Compare business_hours if provided in import payload
+        if parsed_hours is not None:
+            old_hours = self._serialize_existing_business_hours(existing)
+            new_hours = self._canonicalize_parsed_hours(parsed_hours)
+            if old_hours != new_hours:
+                changes["business_hours"] = {
+                    "old": old_hours,
+                    "new": new_hours,
+                }
+
         return changes
+
+    def _parse_time_str(self, value: Any, label: str) -> time:
+        """Parse an HH:MM (or HH:MM:SS) time string into a datetime.time object."""
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Invalid {label} time: {value!r}")
+        raw = value.strip()
+        if raw == "24:00":
+            raise ValueError("Invalid time '24:00': use '00:00' for midnight closing")
+        for fmt in ("%H:%M", "%H:%M:%S"):
+            try:
+                return datetime.strptime(raw, fmt).time()
+            except ValueError:
+                continue
+        raise ValueError(f"Invalid {label} time '{raw}': expected HH:MM")
+
+    def _parse_business_hours(self, bh_data: Any) -> Dict[str, Any]:
+        """Validate and normalize a business_hours dictionary from JSON."""
+        if not isinstance(bh_data, dict):
+            raise ValueError("business_hours must be an object")
+
+        is_24_hours = bool(bh_data.get("is_24_hours", False))
+        notes = (bh_data.get("notes") or "").strip()
+        if len(notes) > 255:
+            raise ValueError("business_hours.notes must be 255 characters or fewer")
+
+        raw_schedule = bh_data.get("schedule")
+        if raw_schedule is None:
+            raw_schedule = bh_data.get("hours")
+
+        normalized_schedule: Dict[int, Any] = {}
+        if not is_24_hours:
+            if not isinstance(raw_schedule, dict):
+                raise ValueError(
+                    "business_hours.schedule must be an object when is_24_hours is false"
+                )
+            for raw_day, day_val in raw_schedule.items():
+                day_key = str(raw_day).strip().lower()
+                if day_key not in self.DAY_KEY_MAP:
+                    raise ValueError(f"Invalid day key in business_hours: {raw_day!r}")
+                day_num = self.DAY_KEY_MAP[day_key]
+
+                if isinstance(day_val, str) and day_val.strip().lower() == "closed":
+                    normalized_schedule[day_num] = "closed"
+                elif isinstance(day_val, list) and len(day_val) > 0:
+                    slots = []
+                    for slot in day_val:
+                        if not isinstance(slot, dict):
+                            raise ValueError(
+                                f"Invalid time slot for day {raw_day}: expected object"
+                            )
+                        open_t = self._parse_time_str(slot.get("open"), "open")
+                        close_t = self._parse_time_str(slot.get("close"), "close")
+                        slots.append({"open": open_t, "close": close_t})
+                    normalized_schedule[day_num] = sorted(
+                        slots, key=lambda s: (s["open"], s["close"])
+                    )
+                else:
+                    raise ValueError(
+                        f"Invalid schedule entry for {raw_day}: expected 'closed' or non-empty list of slots"
+                    )
+
+        return {
+            "is_24_hours": is_24_hours,
+            "notes": notes,
+            "schedule": normalized_schedule,
+        }
+
+    def _canonicalize_parsed_hours(self, parsed: Dict[str, Any]) -> Dict[str, Any]:
+        """Convert parsed business hours into a JSON-comparable canonical dict."""
+        schedule_out: Dict[str, Any] = {}
+        if not parsed["is_24_hours"]:
+            for day_num in sorted(parsed["schedule"].keys()):
+                day_name = self.DAY_NAMES[day_num]
+                entry = parsed["schedule"][day_num]
+                if entry == "closed":
+                    schedule_out[day_name] = "closed"
+                else:
+                    schedule_out[day_name] = [
+                        {
+                            "open": s["open"].strftime("%H:%M"),
+                            "close": s["close"].strftime("%H:%M"),
+                        }
+                        for s in entry
+                    ]
+        return {
+            "is_24_hours": parsed["is_24_hours"],
+            "notes": parsed["notes"],
+            "schedule": schedule_out,
+        }
+
+    def _serialize_existing_business_hours(
+        self, place: HalalPlace
+    ) -> Optional[Dict[str, Any]]:
+        """Serialize existing BusinessHours + TimeSlots to canonical dict for diffing."""
+        try:
+            bh = place.business_hours
+        except BusinessHours.DoesNotExist:
+            return None
+
+        schedule: Dict[str, Any] = {}
+        if not bh.is_24_hours:
+            by_day: Dict[int, List[Dict[str, str]]] = {}
+            closed_days = set()
+            for slot in bh.time_slots.all():
+                if slot.is_closed:
+                    closed_days.add(slot.day_of_week)
+                elif slot.open_time and slot.close_time:
+                    by_day.setdefault(slot.day_of_week, []).append(
+                        {
+                            "open": slot.open_time.strftime("%H:%M"),
+                            "close": slot.close_time.strftime("%H:%M"),
+                        }
+                    )
+            for day_num in sorted(set(by_day.keys()) | closed_days):
+                day_name = self.DAY_NAMES[day_num]
+                if day_num in closed_days:
+                    schedule[day_name] = "closed"
+                else:
+                    schedule[day_name] = sorted(
+                        by_day[day_num], key=lambda s: (s["open"], s["close"])
+                    )
+
+        return {
+            "is_24_hours": bh.is_24_hours,
+            "notes": bh.notes or "",
+            "schedule": schedule,
+        }
+
+    def _save_business_hours(self, place: HalalPlace, parsed: Dict[str, Any]) -> None:
+        """Create or replace BusinessHours and TimeSlots for a place."""
+        bh, _created = BusinessHours.objects.update_or_create(
+            place=place,
+            defaults={
+                "is_24_hours": parsed["is_24_hours"],
+                "notes": parsed["notes"],
+            },
+        )
+        bh.time_slots.all().delete()
+        if not parsed["is_24_hours"]:
+            slots_to_create = []
+            for day_num in sorted(parsed["schedule"].keys()):
+                entry = parsed["schedule"][day_num]
+                if entry == "closed":
+                    slots_to_create.append(
+                        TimeSlot(
+                            business_hours=bh,
+                            day_of_week=day_num,
+                            is_closed=True,
+                        )
+                    )
+                else:
+                    for slot in entry:
+                        slots_to_create.append(
+                            TimeSlot(
+                                business_hours=bh,
+                                day_of_week=day_num,
+                                is_closed=False,
+                                open_time=slot["open"],
+                                close_time=slot["close"],
+                            )
+                        )
+            if slots_to_create:
+                TimeSlot.objects.bulk_create(slots_to_create)
 
     def _find_existing_place(self, data: Dict[str, Any]) -> Optional[HalalPlace]:
         """Find existing place by ID or name+address combination."""
@@ -546,9 +764,11 @@ class PlaceImporter:
                     places = [f["properties"] for f in data.get("features", [])]
                 elif isinstance(data, list):
                     places = data
+                elif isinstance(data, dict) and isinstance(data.get("places"), list):
+                    places = data["places"]
                 else:
                     errors.append(
-                        "JSON must be a list of places or a GeoJSON FeatureCollection"
+                        "JSON must be a list of places, a {'places': [...]} object, or a GeoJSON FeatureCollection"
                     )
                     return False, errors
             except json.JSONDecodeError as e:
@@ -582,6 +802,12 @@ class PlaceImporter:
 
             if "status" in place and place["status"] not in self.VALID_STATUSES:
                 errors.append(f"Row {idx}: Invalid status '{place['status']}'")
+
+            if place.get("business_hours") is not None:
+                try:
+                    self._parse_business_hours(place["business_hours"])
+                except ValueError as e:
+                    errors.append(f"Row {idx}: Invalid business_hours: {e}")
 
         is_valid = len(errors) == 0
         return is_valid, errors
