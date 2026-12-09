@@ -44,7 +44,7 @@ docker-compose exec -T cron python manage.py backup_database --local-only --forc
 
 BACKUP_PATH="/tmp/root-crontab.legacy.$(date +%Y%m%d_%H%M%S).bak"
 crontab -l > "${BACKUP_PATH}"
-crontab -l | grep -v 'halal-korea' | crontab -
+crontab -l | sed '/halal-korea/d' | crontab -
 echo "Removed legacy host cron entries. Backup saved to ${BACKUP_PATH}"
 
 if [[ -f logs/cron.log ]]; then
