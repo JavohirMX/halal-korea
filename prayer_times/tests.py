@@ -1,4 +1,6 @@
-from django.test import TestCase, Client
+import os
+
+from django.test import TestCase, Client, SimpleTestCase
 from django.urls import reverse
 from django.utils import timezone
 from datetime import datetime, timedelta
@@ -8,6 +10,33 @@ import json
 from datetime import date
 
 # Create your tests here.
+
+class RamadanImageFontTests(SimpleTestCase):
+    """Guard the bundled fonts used by the Ramadan timetable image generator."""
+
+    def test_required_font_files_exist(self):
+        from prayer_times import ramadan_image
+
+        required_fonts = {
+            "Inter regular": ramadan_image.INTER_REGULAR,
+            "Inter medium": ramadan_image.INTER_MEDIUM,
+            "Inter semibold": ramadan_image.INTER_SEMIBOLD,
+            "Inter bold": ramadan_image.INTER_BOLD,
+            "Noto Naskh Arabic regular": ramadan_image.NOTO_ARABIC_REGULAR,
+            "Noto Naskh Arabic bold": ramadan_image.NOTO_ARABIC_BOLD,
+            "Noto Sans KR regular": ramadan_image.NOTO_KR_REGULAR,
+            "Noto Sans KR medium": ramadan_image.NOTO_KR_MEDIUM,
+            "Noto Sans KR semibold": ramadan_image.NOTO_KR_SEMIBOLD,
+            "Noto Sans KR bold": ramadan_image.NOTO_KR_BOLD,
+        }
+
+        for label, font_path in required_fonts.items():
+            with self.subTest(font=label):
+                self.assertTrue(
+                    os.path.isfile(font_path),
+                    f"{label} font is missing at {font_path}",
+                )
+
 
 class PrayerTimeCacheModelTest(TestCase):
     def setUp(self):
