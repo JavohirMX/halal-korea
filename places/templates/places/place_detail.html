@@ -345,53 +345,6 @@
                     </div>
                 </div>
 
-                {% if place.category != 'mosque' and place.category != 'prayer_room' %}
-                <!-- Warning Message -->
-                <div class="mt-4 p-4 bg-yellow-50 dark:bg-yellow-900/30 border border-yellow-200 dark:border-yellow-800 rounded-lg">
-                    <!-- Mobile: Collapsible -->
-                    <div class="lg:hidden">
-                        <button onclick="toggleNotice()" class="w-full flex items-start justify-between text-left focus:outline-none group">
-                            <div class="flex items-start flex-1">
-                                <div class="flex-shrink-0">
-                                    <svg class="h-5 w-5 text-yellow-400 mt-0.5" viewBox="0 0 20 20" fill="currentColor">
-                                        <path fill-rule="evenodd" d="M8.257 3.099c.3-.921 1.603-.921 1.902 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/>
-                                    </svg>
-                                </div>
-                                <div class="ml-3 flex-1">
-                                    <p class="text-sm font-semibold text-yellow-700 dark:text-yellow-200">
-                                        {% translate "Important Notice" %}
-                                    </p>
-                                    <div id="notice-content" class="hidden mt-2">
-                                        <p class="text-sm text-yellow-700 dark:text-yellow-200">
-                                            {% blocktranslate %}This place has been added by our community. While we strive to maintain accurate information, we recommend verifying the halal status directly with the establishment before visiting.{% endblocktranslate %}
-                                        </p>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="flex-shrink-0 ml-3">
-                                <svg id="notice-chevron" class="h-5 w-5 text-yellow-600 dark:text-yellow-300 transform transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
-                                </svg>
-                            </div>
-                        </button>
-                    </div>
-                    
-                    <!-- Desktop: Always visible -->
-                    <div class="hidden lg:flex">
-                        <div class="flex-shrink-0">
-                            <svg class="h-5 w-5 text-yellow-400" viewBox="0 0 20 20" fill="currentColor">
-                                <path fill-rule="evenodd" d="M8.257 3.099c.3-.921 1.603-.921 1.902 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/>
-                            </svg>
-                        </div>
-                        <div class="ml-3">
-                            <p class="text-sm text-yellow-700 dark:text-yellow-200">
-                                <strong>{% translate "Important Notice:" %}</strong> {% blocktranslate %}This place has been added by our community. While we strive to maintain accurate information, we recommend verifying the halal status directly with the establishment before visiting.{% endblocktranslate %}
-                            </p>
-                        </div>
-                    </div>
-                </div>
-                {% endif %}
-
                 <!-- Rating and Reviews (only show if reviews exist) -->
                 {% if place.reviews_count > 0 %}
                 <div class="mt-4">
@@ -641,6 +594,28 @@
                         {% endif %}
                     </div>
                 </div>
+
+                {% if place.category != 'mosque' and place.category != 'prayer_room' %}
+                <!-- Community Listing Footnote -->
+                <div class="mt-6 pt-4 border-t border-gray-200/70 dark:border-gray-700/60">
+                    <details class="group">
+                        <summary class="list-none [&::-webkit-details-marker]:hidden flex items-start justify-between gap-3 py-1.5 px-2 -mx-2 rounded-lg cursor-pointer select-none text-xs leading-snug text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-100/70 dark:hover:bg-gray-800/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40">
+                            <span class="flex items-start gap-2 min-w-0">
+                                <svg class="w-4 h-4 mt-px flex-shrink-0 text-gray-400 dark:text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                                </svg>
+                                <span>{% translate "Community-listed · Verify halal status before visiting" %}</span>
+                            </span>
+                            <svg class="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-gray-400 dark:text-gray-500 transition-transform duration-200 group-open:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+                            </svg>
+                        </summary>
+                        <p class="mt-2 pl-6 pr-2 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+                            {% translate "This listing was contributed by the community. Please confirm halal status directly with the establishment before visiting." %}
+                        </p>
+                    </details>
+                </div>
+                {% endif %}
             </div>
 
             <!-- Desktop CTA: No Photos Banner (only shown on desktop when no photos) -->
@@ -1329,20 +1304,6 @@
                 },
             }).showToast();
         });
-    }
-
-    // Toggle notice visibility (mobile)
-    function toggleNotice() {
-        const noticeContent = document.getElementById('notice-content');
-        const noticeChevron = document.getElementById('notice-chevron');
-        
-        if (noticeContent.classList.contains('hidden')) {
-            noticeContent.classList.remove('hidden');
-            noticeChevron.style.transform = 'rotate(180deg)';
-        } else {
-            noticeContent.classList.add('hidden');
-            noticeChevron.style.transform = 'rotate(0deg)';
-        }
     }
 
     // Image Modal functionality

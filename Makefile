@@ -270,6 +270,31 @@ backup-force: ## Force immediate database backup and send to Telegram
 backup-local: ## Create local database backup without sending to Telegram
 	@$(PYTHON) manage.py backup_database --local-only
 
+.PHONY: backup-media
+backup-media: ## Run media backup (only if media changed)
+	@$(PYTHON) manage.py backup_media
+
+.PHONY: backup-media-force
+backup-media-force: ## Force immediate media backup and send to Telegram
+	@$(PYTHON) manage.py backup_media --force
+
+.PHONY: backup-media-local
+backup-media-local: ## Create local media backup without sending to Telegram
+	@$(PYTHON) manage.py backup_media --local-only
+
+.PHONY: backup-all
+backup-all: ## Run both database and media backups
+	@$(PYTHON) manage.py backup_database
+	@$(PYTHON) manage.py backup_media
+
+.PHONY: clearsessions
+clearsessions: ## Purge expired Django sessions from the database
+	@$(PYTHON) manage.py clearsessions
+
+.PHONY: cleanup-data
+cleanup-data: ## Clean up expired caches and aged operational records
+	@$(PYTHON) manage.py cleanup_old_data
+
 .PHONY: metrics
 metrics: ## Aggregate hourly and daily system monitoring metrics
 	@$(PYTHON) manage.py aggregate_metrics

@@ -6,7 +6,8 @@ Tests export utilities, import utilities, and data management views.
 import json
 import csv
 import io
-from datetime import datetime, date
+import tempfile
+from datetime import datetime, date, time
 from decimal import Decimal
 
 from django.test import TestCase, Client, override_settings
@@ -14,6 +15,8 @@ from django.urls import reverse
 from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import Point
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
+from django.core.management.base import CommandError
 
 from .models import HalalPlace, BusinessHours, TimeSlot
 from .export_utils import PlaceExporter
@@ -1297,3 +1300,158 @@ class GeoJSONImportTests(TestCase):
         # Validation returns early after first error (name is checked before address)
         self.assertEqual(result.error_count, 1)
         self.assertEqual(result.errors[0]["field"], "name")
+
+
+class BusinessHoursImportTests(TestCase):
+    """Test importing, diffing, and validating business_hours in PlaceImporter and CLI."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="bhimporter",
+            email="bh@example.com",
+            password="testpass123",
+            is_staff=True,
+        )
+
+    def _sample_place(self, **overrides):
+        base = {
+            "name": "JILHAL BROS - Cheongdam",
+            "description": "Halal certified NY-style street food restaurant.",
+            "category": "restaurant",
+            "status": "approved",
+            "address": "서울 강남구 압구정로79길 36 1층",
+            "phone_number": "02-542-1422",
+            "website": "https://www.jilhalbros.com",
+            "latitude": 37.5252188,
+            "longitude": 127.0501159,
+            "photo_urls": [],
+            "business_hours": {
+                "is_24_hours": False,
+                "notes": "Break time: 15:00-16:30",
+                "schedule": {
+                    "Monday": [
+                        {"open": "10:30", "close": "15:00"},
+                        {"open": "16:30", "close": "21:30"},
+                    ],
+                    "Tuesday": "closed",
+                    "Friday": [{"open": "16:00", "close": "04:00"}],
+                    "Sunday": [{"open": "16:00", "close": "00:00"}],
+                },
+            },
+        }
+        base.update(overrides)
+        return base
+
+    def test_import_json_creates_business_hours_and_time_slots(self):
+        """Test creating a place with split shifts, closed days, and overnight slots."""
+        importer = PlaceImporter(user=self.user)
+        result = importer.import_json(json.dumps([self._sample_place()]))
+
+        self.assertEqual(result.created_count, 1)
+        self.assertEqual(result.error_count, 0)
+
+        place = HalalPlace.objects.get(name="JILHAL BROS - Cheongdam")
+        bh = place.business_hours
+        self.assertFalse(bh.is_24_hours)
+        self.assertEqual(bh.notes, "Break time: 15:00-16:30")
+
+        mon_slots = list(bh.time_slots.filter(day_of_week=0).order_by("open_time"))
+        self.assertEqual(len(mon_slots), 2)
+        self.assertEqual(mon_slots[0].open_time, time(10, 30))
+        self.assertEqual(mon_slots[0].close_time, time(15, 0))
+        self.assertEqual(mon_slots[1].open_time, time(16, 30))
+        self.assertEqual(mon_slots[1].close_time, time(21, 30))
+
+        tue_slot = bh.time_slots.get(day_of_week=1)
+        self.assertTrue(tue_slot.is_closed)
+
+        fri_slot = bh.time_slots.get(day_of_week=4)
+        self.assertEqual(fri_slot.open_time, time(16, 0))
+        self.assertEqual(fri_slot.close_time, time(4, 0))
+
+        sun_slot = bh.time_slots.get(day_of_week=6)
+        self.assertEqual(sun_slot.open_time, time(16, 0))
+        self.assertEqual(sun_slot.close_time, time(0, 0))
+
+    def test_import_json_reimport_identical_business_hours_is_noop(self):
+        """Re-importing identical place + business_hours skips as no-op."""
+        payload = json.dumps([self._sample_place()])
+        importer1 = PlaceImporter(user=self.user)
+        importer1.import_json(payload)
+
+        importer2 = PlaceImporter(user=self.user, dry_run=True, update_existing=True)
+        result2 = importer2.import_json(payload)
+
+        self.assertEqual(result2.skipped_count, 1)
+        self.assertEqual(result2.updated_count, 0)
+        self.assertEqual(result2.row_details[0]["status"], "no-op")
+
+    def test_import_json_updates_changed_business_hours(self):
+        """Updating only business_hours is detected by dry-run and applied on save."""
+        place_dict = self._sample_place()
+        PlaceImporter(user=self.user).import_json(json.dumps([place_dict]))
+
+        place_dict["business_hours"] = {
+            "is_24_hours": True,
+            "notes": "Open 24h",
+            "schedule": {},
+        }
+        dry_importer = PlaceImporter(user=self.user, dry_run=True, update_existing=True)
+        dry_result = dry_importer.import_json(json.dumps([place_dict]))
+        self.assertEqual(dry_result.updated_count, 1)
+        self.assertIn("business_hours", dry_result.row_details[0]["changes"])
+
+        real_importer = PlaceImporter(user=self.user, update_existing=True)
+        real_result = real_importer.import_json(json.dumps([place_dict]))
+        self.assertEqual(real_result.updated_count, 1)
+
+        place = HalalPlace.objects.get(name="JILHAL BROS - Cheongdam")
+        self.assertTrue(place.business_hours.is_24_hours)
+        self.assertEqual(place.business_hours.notes, "Open 24h")
+        self.assertEqual(place.business_hours.time_slots.count(), 0)
+
+    def test_validate_and_import_reject_invalid_business_hours(self):
+        """Invalid time (e.g. 24:00) and invalid day keys fail validation cleanly."""
+        bad_place = self._sample_place(
+            business_hours={
+                "is_24_hours": False,
+                "schedule": {"Tuesday": [{"open": "16:00", "close": "24:00"}]},
+            }
+        )
+        importer = PlaceImporter(user=self.user)
+        is_valid, errors = importer.validate_file(json.dumps([bad_place]), "json")
+        self.assertFalse(is_valid)
+        self.assertTrue(any("00:00" in err for err in errors))
+
+        result = importer.import_json(json.dumps([bad_place]))
+        self.assertEqual(result.error_count, 1)
+        self.assertEqual(result.errors[0]["field"], "business_hours")
+        self.assertFalse(HalalPlace.objects.filter(name=bad_place["name"]).exists())
+
+    def test_import_places_management_command(self):
+        """Test import_places CLI command in dry-run and live modes."""
+        payload = [self._sample_place()]
+        with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8") as tmp:
+            json.dump(payload, tmp)
+            tmp.flush()
+
+            out = io.StringIO()
+            call_command("import_places", tmp.name, "--dry-run", stdout=out)
+            self.assertIn("[DRY RUN]", out.getvalue())
+            self.assertEqual(HalalPlace.objects.count(), 0)
+
+            out_live = io.StringIO()
+            call_command(
+                "import_places",
+                tmp.name,
+                "--user",
+                self.user.username,
+                stdout=out_live,
+            )
+            self.assertIn("Created: 1", out_live.getvalue())
+            place = HalalPlace.objects.get(name="JILHAL BROS - Cheongdam")
+            self.assertEqual(place.submitted_by, self.user)
+            self.assertEqual(place.business_hours.time_slots.count(), 5)
+
+        with self.assertRaises(CommandError):
+            call_command("import_places", "/nonexistent/path/places.json")

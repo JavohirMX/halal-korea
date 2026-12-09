@@ -9,6 +9,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 # Install system dependencies for PostGIS and GeoDjango
 RUN apt-get update && apt-get install -y \
     binutils \
+    ca-certificates \
+    curl \
     libproj-dev \
     gdal-bin \
     libgdal-dev \
@@ -16,6 +18,21 @@ RUN apt-get update && apt-get install -y \
     postgresql-client \
     gettext \
     && rm -rf /var/lib/apt/lists/*
+
+# Install supercronic for container-native scheduled tasks
+ARG SUPERCRONIC_VERSION=v0.2.51
+RUN arch="$(dpkg --print-architecture)" \
+    && case "$arch" in \
+        amd64) sha1="1692066e350a88ff4d7d6474fe3c7a6c41ec5e89" ;; \
+        arm64) sha1="9d4c2000493215a1898502b2fc2dada3e8ea8c7a" ;; \
+        *) echo "Unsupported architecture: $arch" && exit 1 ;; \
+    esac \
+    && binary="supercronic-linux-${arch}" \
+    && curl -fsSLO "https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/${binary}" \
+    && echo "${sha1}  ${binary}" | sha1sum -c - \
+    && chmod +x "$binary" \
+    && mv "$binary" "/usr/local/bin/${binary}" \
+    && ln -s "/usr/local/bin/${binary}" /usr/local/bin/supercronic
 
 # Set work directory
 WORKDIR /app
@@ -30,8 +47,8 @@ RUN uv pip install --system --no-cache -r requirements.txt
 # Copy project
 COPY . .
 
-# Create media directory
-RUN mkdir -p media/places/photos
+# Create media and backup directories
+RUN mkdir -p media/places/photos backups
 
 # Collect static files
 # RUN python manage.py collectstatic --noinput --clear
