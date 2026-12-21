@@ -18,31 +18,136 @@ jobs:
         key: ${{ secrets.DEPLOY_KEY }}
         port: 22
         script: |
+          # appleboy/ssh-action v1 removed script_stop and runs this script
+          # sequentially without set -e (per its README: add set -e yourself).
+          # Without it, a failed command falls through and a failed deploy can
+          # still end with exit 0. Guards below still print truthful messages;
+          # set -e makes anything unguarded abort loudly instead of silently.
+          set -e
           cd /home/jmx/halal-korea
-          git pull origin main
-          docker-compose down
-          docker-compose up -d --build
-          
-          # Wait for containers to be ready
-          sleep 10
-          
-          # Check if web container is running
-          if docker-compose ps web | grep -q "Up"; then
+          git pull origin main || { echo "git pull failed - site left running."; exit 1; }
+
+          # Preflight: refuse to deploy when / has too little space to build.
+          # A failed build must never take the running site down.
+          FREE_KB=$(df --output=avail / | tail -1 | tr -d ' ')
+          MIN_KB=3145728
+          if [ "$FREE_KB" -lt "$MIN_KB" ]; then
+            echo "Only $((FREE_KB/1024)) MB free on / (need $((MIN_KB/1024)) MB)."
+            echo "Free space first (for example: docker builder prune -af). Site left running."
+            exit 1
+          fi
+
+          # Remember the currently running web image so a failed swap or
+          # health check can roll back to it. Empty when no container is
+          # running (then there is nothing to roll back to).
+          WEB_CID=$(docker-compose ps -q web || true)
+          PREV_TAG=""
+          PREV_ID=""
+          if [ -n "$WEB_CID" ]; then
+            PREV_TAG=$(docker inspect --format '{{.Config.Image}}' "$WEB_CID" || true)
+            PREV_ID=$(docker inspect --format '{{.Image}}' "$WEB_CID" || true)
+          fi
+
+          # Build FIRST: if the build fails, the running site stays up.
+          docker-compose build || { echo "Build failed - site left running (containers untouched)."; exit 1; }
+
+          # Health = the homepage answers 200 for the real Host. 000 means no
+          # listener; 4xx/5xx means an unhealthy app - neither is a deploy.
+          check_web() {
+            CODE=000
+            for i in 1 2 3 4 5 6; do
+              sleep 10
+              CODE=$(curl -sL -o /dev/null -w '%{http_code}' -H 'Host: halal-korea.com' http://127.0.0.1:8000/ || true)
+              if [ "$CODE" = "200" ]; then
+                return 0
+              fi
+              echo "web not healthy yet (attempt $i, status $CODE)"
+            done
+            return 1
+          }
+
+          # Roll back to the previously running image. Only safe while the
+          # database is untouched (before migrations): the previous image
+          # still matches the schema. NOTE: down/up cycles the WHOLE compose
+          # project (web, db, telegram-bot-api) - named volumes persist but
+          # every service is briefly down.
+          rollback_to_previous() {
+            if [ -z "$PREV_ID" ] || [ -z "$PREV_TAG" ]; then
+              echo "No previously running image recorded - nothing to roll back to."
+              return 1
+            fi
+            echo "Rolling back to the previously running image ($PREV_TAG)..."
+            if docker tag "$PREV_ID" "$PREV_TAG" && docker-compose down && docker-compose up -d && check_web; then
+              echo "Deploy FAILED, rollback succeeded: previous version is serving."
+              return 0
+            fi
+            echo "Deploy FAILED and ROLLBACK FAILED: site needs manual intervention."
+            return 1
+          }
+
+          # Swap containers. This takes the WHOLE compose project (web, db,
+          # telegram-bot-api) down and back up - volumes persist, connections
+          # drop. If the swap itself fails, attempt the same rollback.
+          if ! docker-compose down; then
+            echo "docker-compose down failed midway - some services may already be stopped or removed. Check the host manually: docker-compose ps -a"
+            exit 1
+          fi
+          if ! docker-compose up -d; then
+            echo "docker-compose up -d failed after down - the site is DOWN."
+            rollback_to_previous
+            exit 1
+          fi
+
+          # Health BEFORE migrations. Limitation: a release whose new code
+          # requires schema from its own migrations can fail this gate even
+          # when valid (the homepage is DB-backed) and would roll back.
+          # Such releases would need a two-step deploy (additive migration
+          # first, dependent code second) - a proposed operating constraint,
+          # not yet agreed.
+          if check_web; then
             echo "Running migrations..."
-            docker-compose exec -T web python manage.py migrate
-            
+            # Rollback is NOT attempted from here on: the database may have
+            # changed, so the previous image may no longer match the schema.
+            docker-compose exec -T web python manage.py migrate || {
+              echo "MIGRATION FAILED: the new code is running and the database may"
+              echo "be partially migrated - earlier migrations in this release may"
+              echo "already have applied, and a failed migration's statements can"
+              echo "persist when it is marked non-atomic."
+              echo "Check: python manage.py showmigrations. Do NOT redeploy the old"
+              echo "image without checking schema compatibility."
+              exit 1
+            }
+
             echo "Collecting static files..."
-            docker-compose exec -T web python manage.py collectstatic --noinput
-            
+            docker-compose exec -T web python manage.py collectstatic --noinput || {
+              echo "COLLECTSTATIC FAILED: the app is running and migrations are"
+              echo "applied, but static files may be stale or incomplete."
+              echo "Rerun: docker-compose exec -T web python manage.py collectstatic --noinput"
+              exit 1
+            }
+
             echo "Compiling translation messages..."
-            docker-compose exec -T web python manage.py compilemessages -l ko -l uz
-            
+            docker-compose exec -T web python manage.py compilemessages -l ko -l uz || {
+              echo "COMPILEMESSAGES FAILED: the app is running and migrations are"
+              echo "applied, but compiled translations may be stale or missing."
+              echo "Rerun: docker-compose exec -T web python manage.py compilemessages -l ko -l uz"
+              exit 1
+            }
+
             echo "Restarting web to reload compiled translations..."
-            docker-compose restart web
-            
+            docker-compose restart web || {
+              echo "RESTART FAILED: the deploy otherwise completed but the web"
+              echo "container did not restart cleanly."
+              echo "Check: docker-compose ps web, then docker-compose logs --tail=50 web"
+              exit 1
+            }
+
             echo "Deployment completed successfully!"
           else
-            echo "Web container failed to start"
+            echo "Web container failed its health check"
             docker-compose logs web
+            # Health failed BEFORE migrations, so the database is untouched
+            # and the previous image still matches the schema.
+            rollback_to_previous
             exit 1
           fi
