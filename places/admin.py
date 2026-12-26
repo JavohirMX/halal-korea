@@ -25,6 +25,11 @@ from .models import (
     BusinessHoursSuggestion,
 )
 from .export_utils import PlaceExporter
+from .hours_suggestions import (
+    newer_approved_conflict,
+    supersede_older_conflicts,
+    superseded_note,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1479,7 +1484,12 @@ class BusinessHoursSuggestionAdmin(admin.ModelAdmin):
     place_name.admin_order_field = "place__name"
 
     def status_badge(self, obj):
-        colors = {"pending": "#fbbf24", "approved": "#10b981", "rejected": "#ef4444"}
+        colors = {
+            "pending": "#fbbf24",
+            "approved": "#10b981",
+            "rejected": "#ef4444",
+            "superseded": "#6366f1",
+        }
         color = colors.get(obj.status, "#6b7280")
         return format_html(
             '<span style="background-color: {}; color: white; padding: 4px 8px; border-radius: 12px; font-size: 11px; font-weight: bold;">{}</span>',
@@ -1663,10 +1673,18 @@ class BusinessHoursSuggestionAdmin(admin.ModelAdmin):
             obj.reviewed_by = request.user
             obj.reviewed_at = timezone.now()
 
-            if self._apply_hours_suggestion(obj):
+            outcome = self._approve_suggestion(obj, request.user)
+
+            if outcome == "applied":
                 messages.success(
                     request,
                     f'✅ Hours suggestion approved and applied to "{obj.place.name}"',
+                )
+            elif outcome == "superseded":
+                messages.info(
+                    request,
+                    f'ℹ️ Suggestion #{obj.pk} was not applied: a newer suggestion '
+                    f'for "{obj.place.name}" already wins this conflict.',
                 )
             else:
                 obj.status = "pending"
@@ -1681,6 +1699,34 @@ class BusinessHoursSuggestionAdmin(admin.ModelAdmin):
             messages.info(request, f'Hours suggestion rejected for "{obj.place.name}"')
 
         super().save_model(request, obj, form, change)
+
+    def _approve_suggestion(self, suggestion, reviewer):
+        """Apply one suggestion under the newest-wins rule.
+
+        Returns "applied", "superseded" or "failed". Both the change form and
+        the bulk action go through here so they resolve conflicts the same way.
+        """
+        winner = newer_approved_conflict(suggestion)
+        if winner is not None:
+            suggestion.status = "superseded"
+            suggestion.reviewed_by = reviewer
+            suggestion.reviewed_at = timezone.now()
+            suggestion.admin_notes = superseded_note(suggestion, winner)
+            suggestion.save()
+            logger.info(
+                f"Hours suggestion {suggestion.pk} superseded by newer suggestion {winner.pk}"
+            )
+            return "superseded"
+
+        if not self._apply_hours_suggestion(suggestion):
+            return "failed"
+
+        suggestion.status = "approved"
+        suggestion.reviewed_by = reviewer
+        suggestion.reviewed_at = timezone.now()
+        suggestion.save()
+        supersede_older_conflicts(suggestion, reviewer=reviewer)
+        return "applied"
 
     def _apply_hours_suggestion(self, suggestion):
         """Apply approved suggestion to the place's business hours"""
@@ -1743,19 +1789,26 @@ class BusinessHoursSuggestionAdmin(admin.ModelAdmin):
 
     @admin.action(description="Approve selected suggestions")
     def bulk_approve(self, request, queryset):
-        count = 0
-        for suggestion in queryset.filter(status="pending"):
-            suggestion.status = "approved"
-            suggestion.reviewed_by = request.user
-            suggestion.reviewed_at = timezone.now()
-            if self._apply_hours_suggestion(suggestion):
-                suggestion.save()
-                count += 1
+        # Newest first: when suggestions for the same place conflict, the newest
+        # one is applied and the older ones are superseded by it.
+        applied = 0
+        superseded = 0
+        for suggestion in queryset.filter(status="pending").order_by(
+            "-created_at", "-pk"
+        ):
+            outcome = self._approve_suggestion(suggestion, request.user)
+            if outcome == "applied":
+                applied += 1
+            elif outcome == "superseded":
+                superseded += 1
             else:
                 messages.warning(
                     request, f'Failed to apply hours for "{suggestion.place.name}"'
                 )
-        messages.success(request, f"✅ Approved and applied {count} hours suggestions")
+        summary = f"✅ Approved and applied {applied} hours suggestions"
+        if superseded:
+            summary += f" ({superseded} superseded by a newer suggestion)"
+        messages.success(request, summary)
 
     @admin.action(description="Reject selected suggestions")
     def bulk_reject(self, request, queryset):
