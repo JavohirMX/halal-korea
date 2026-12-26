@@ -451,6 +451,8 @@ class BusinessHoursSuggestion(models.Model):
         ('pending', 'Pending'),
         ('approved', 'Approved'),
         ('rejected', 'Rejected'),
+        # Closed automatically because a newer suggestion won a conflict.
+        ('superseded', 'Superseded'),
     ]
     
     place = models.ForeignKey(

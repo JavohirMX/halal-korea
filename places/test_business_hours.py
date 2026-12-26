@@ -6,7 +6,9 @@ Tests for Business Hours feature including:
 - Frontend display logic
 """
 
-from django.test import TestCase, Client
+from django.contrib.admin.sites import AdminSite
+from django.contrib.messages.storage.fallback import FallbackStorage
+from django.test import TestCase, Client, RequestFactory
 from django.urls import reverse
 from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import Point
@@ -17,6 +19,8 @@ from unittest.mock import patch, MagicMock
 import json
 import pytz
 
+from .admin import BusinessHoursSuggestionAdmin
+from .hours_suggestions import suggestions_conflict
 from .models import HalalPlace, BusinessHours, TimeSlot, BusinessHoursSuggestion
 from .business_hours import (
     get_place_status, 
@@ -597,3 +601,144 @@ class BusinessHoursAdminTest(TestCase):
         self.assertEqual(response.status_code, 200)
         # Should show TimeSlot inline
         self.assertContains(response, 'time_slots')
+
+
+class HoursSuggestionConflictRuleTest(TestCase):
+    """When two suggestions for one place conflict, the newest one wins.
+
+    Decision of 2026-11-10 (item 5 of the project decisions). Enforced at
+    approval, which is the only place hours are written.
+    """
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="suggester",
+            email="suggester@example.com",
+            password="testpass123",
+        )
+        self.admin_user = User.objects.create_superuser(
+            username="hoursadmin",
+            email="hoursadmin@example.com",
+            password="adminpass123",
+        )
+        self.place = HalalPlace.objects.create(
+            name="Conflict Test Restaurant",
+            description="A test restaurant",
+            category="restaurant",
+            location=Point(127.0, 37.5),
+            address="Test Address",
+            status="approved",
+            submitted_by=self.user,
+        )
+        self.admin_view = BusinessHoursSuggestionAdmin(
+            BusinessHoursSuggestion, AdminSite()
+        )
+
+    def _suggestion(self, hours, created_at, notes="Regular hours", is_24_hours=False):
+        suggestion = BusinessHoursSuggestion.objects.create(
+            place=self.place,
+            suggested_by=self.user,
+            suggested_hours=hours,
+            is_24_hours=is_24_hours,
+            suggested_notes=notes,
+            reason="Testing the conflict rule",
+        )
+        # created_at is auto_now_add, so set the ordering explicitly.
+        BusinessHoursSuggestion.objects.filter(pk=suggestion.pk).update(
+            created_at=created_at
+        )
+        suggestion.refresh_from_db()
+        return suggestion
+
+    def _day_zero(self, open_time, close_time):
+        return {"0": [{"open": open_time, "close": close_time}]}
+
+    def _applied_day_zero(self):
+        hours = self.place.business_hours
+        slot = hours.time_slots.get(day_of_week=0)
+        return (slot.open_time.strftime("%H:%M"), slot.close_time.strftime("%H:%M"))
+
+    def test_suggestions_conflict_only_when_they_would_leave_different_hours(self):
+        """Same schedule in a different key/slot order is not a conflict."""
+        now = timezone.now()
+        first = self._suggestion(
+            {"0": [{"open": "09:00", "close": "18:00"}], "6": "closed"},
+            now - timedelta(days=1),
+        )
+        same = self._suggestion(
+            {"6": "closed", "0": [{"open": "09:00", "close": "18:00"}]},
+            now,
+        )
+        different = self._suggestion(
+            {"0": [{"open": "10:00", "close": "22:00"}], "6": "closed"},
+            now,
+        )
+
+        self.assertFalse(suggestions_conflict(first, same))
+        self.assertTrue(suggestions_conflict(first, different))
+
+    def test_newest_conflicting_suggestion_wins(self):
+        """Approving the newer suggestion supersedes the older conflicting one."""
+        now = timezone.now()
+        older = self._suggestion(self._day_zero("09:00", "18:00"), now - timedelta(days=2))
+        newer = self._suggestion(self._day_zero("10:00", "22:00"), now)
+
+        self.assertEqual(self.admin_view._approve_suggestion(newer, self.admin_user), "applied")
+
+        older.refresh_from_db()
+        newer.refresh_from_db()
+        self.assertEqual(newer.status, "approved")
+        self.assertEqual(older.status, "superseded")
+        self.assertEqual(older.reviewed_by, self.admin_user)
+        self.assertIn(f"#{newer.pk}", older.admin_notes)
+        self.assertEqual(self._applied_day_zero(), ("10:00", "22:00"))
+
+    def test_non_conflicting_suggestion_is_left_pending(self):
+        """A suggestion that proposes the same hours is not superseded."""
+        now = timezone.now()
+        older = self._suggestion(self._day_zero("09:00", "18:00"), now - timedelta(days=2))
+        newer = self._suggestion(self._day_zero("09:00", "18:00"), now)
+
+        self.assertEqual(self.admin_view._approve_suggestion(older, self.admin_user), "applied")
+
+        newer.refresh_from_db()
+        self.assertEqual(newer.status, "pending")
+        self.assertEqual(self._applied_day_zero(), ("09:00", "18:00"))
+
+    def test_older_suggestion_arriving_late_cannot_overwrite_newer(self):
+        """An older suggestion approved after a newer one is superseded, not applied."""
+        now = timezone.now()
+        older = self._suggestion(self._day_zero("09:00", "18:00"), now - timedelta(days=2))
+        newer = self._suggestion(self._day_zero("10:00", "22:00"), now)
+
+        self.assertEqual(self.admin_view._approve_suggestion(newer, self.admin_user), "applied")
+        self.assertEqual(self.admin_view._approve_suggestion(older, self.admin_user), "superseded")
+
+        older.refresh_from_db()
+        self.assertEqual(older.status, "superseded")
+        self.assertIn(f"#{newer.pk}", older.admin_notes)
+        # The place keeps the newer suggestion's hours.
+        self.assertEqual(self._applied_day_zero(), ("10:00", "22:00"))
+
+    def test_bulk_approve_applies_newest_and_supersedes_older(self):
+        """Bulk approval of conflicting suggestions leaves the newest one in force."""
+        now = timezone.now()
+        oldest = self._suggestion(self._day_zero("08:00", "17:00"), now - timedelta(days=3))
+        middle = self._suggestion(self._day_zero("09:00", "18:00"), now - timedelta(days=2))
+        newest = self._suggestion(self._day_zero("10:00", "22:00"), now)
+
+        request = RequestFactory().post("/admin/places/businesshourssuggestion/")
+        request.user = self.admin_user
+        setattr(request, "session", "session")
+        setattr(request, "_messages", FallbackStorage(request))
+
+        self.admin_view.bulk_approve(
+            request, BusinessHoursSuggestion.objects.filter(status="pending")
+        )
+
+        for suggestion in (oldest, middle, newest):
+            suggestion.refresh_from_db()
+        self.assertEqual(newest.status, "approved")
+        self.assertEqual(oldest.status, "superseded")
+        self.assertEqual(middle.status, "superseded")
+        self.assertEqual(self._applied_day_zero(), ("10:00", "22:00"))
