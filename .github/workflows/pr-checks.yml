@@ -11,6 +11,55 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  deploy-script:
+    # deploy.yml is exercised by nothing else here, and a broken guard only
+    # shows up when a real deploy fails on the live site. These tests run the
+    # real script text from the workflow with df/git/docker/curl replaced by
+    # fakes, so a PR that removes the guard turns red here instead of on
+    # halal-korea.com. Standalone: no database, no docker, no network.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy script guards (stubbed run of the real script)
+        run: |
+          set -e
+          set -o pipefail
+          python3 utils/tests/test_deploy_workflow.py 2>&1 | tee deploy-guards.txt
+          grep -qE '^Ran [1-9][0-9]* tests' deploy-guards.txt
+          grep -qE '^OK' deploy-guards.txt
+      - name: Guard commands still present in the deploy script
+        run: |
+          set -e
+          python3 - <<'PY'
+          import re
+          import sys
+          sys.path.insert(0, "utils/tests")
+          from test_deploy_workflow import extract_script
+
+          script = extract_script(".github/workflows/deploy.yml")
+          # Comments are dropped so a guard cannot be "kept" in prose only.
+          commands = [ln.split("#", 1)[0].strip() for ln in script.splitlines()]
+          commands = [c for c in commands if c]
+
+          required = {
+              "set -e": r"^set -e\b",
+              "low-disk preflight": r"^FREE_KB=\$\(df --output=avail",
+              "build before down": r"^docker-compose build\b",
+              "health gate": r"^check_web\(\)",
+              "rollback": r"^rollback_to_previous\(\)",
+              "migrate": r"python manage\.py migrate",
+              "collectstatic": r"python manage\.py collectstatic",
+              "compilemessages": r"python manage\.py compilemessages",
+              "restart web": r"^docker-compose restart web",
+          }
+          missing = [name for name, pat in required.items()
+                     if not any(re.search(pat, c) for c in commands)]
+          if missing:
+              print("::error::deploy.yml lost guard command(s): " + ", ".join(missing))
+              sys.exit(1)
+          print("All %d guard commands present." % len(required))
+          PY
+
   test:
     runs-on: ubuntu-latest
     services:
