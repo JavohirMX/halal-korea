@@ -1,0 +1,15 @@
+CRON_TZ=Asia/Seoul
+
+# Monitoring & alerts
+*/5 * * * * python manage.py check_alerts
+0 * * * * python manage.py aggregate_metrics --cleanup
+5,35 * * * * python manage.py check_monitoring_health --alert
+0 8 * * * python manage.py send_daily_digest
+
+# Backups (KST)
+0 2 * * * python manage.py backup_database
+30 2 * * * python manage.py backup_media
+
+# Session & database housekeeping (KST)
+0 3 * * * python manage.py clearsessions
+15 3 * * * python manage.py cleanup_old_data

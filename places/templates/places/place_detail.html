@@ -644,6 +644,27 @@
                         {% endif %}
                     </div>
                 </div>
+
+                {% if place.category != 'mosque' and place.category != 'prayer_room' %}
+                <!-- Community Listing Footnote -->
+                <div class="mt-6 pt-4 border-t border-gray-200/70 dark:border-gray-700/60">
+                    <details class="group">
+                        <summary class="list-none [&::-webkit-details-marker]:hidden flex items-start justify-between gap-3 py-1.5 px-2 -mx-2 rounded-lg cursor-pointer select-none text-xs leading-snug text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-100/70 dark:hover:bg-gray-800/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40">
+                            <span class="flex items-start gap-2 min-w-0">
+                                <svg class="w-4 h-4 mt-px flex-shrink-0 text-gray-400 dark:text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                                </svg>
+                                <span>{% translate "Community-listed · Verify halal status before visiting" %}</span>
+                            </span>
+                            <svg class="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-gray-400 dark:text-gray-500 transition-transform duration-200 group-open:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+                            </svg>
+                        </summary>
+                        <p class="mt-2 pl-6 pr-2 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+                            {% translate "This listing was contributed by the community. Please confirm halal status directly with the establishment before visiting." %}
+                        </p>
+                    </details>
+                </div>
                 {% endif %}
             </div>
 
@@ -1333,20 +1354,6 @@
                 },
             }).showToast();
         });
-    }
-
-    // Toggle notice visibility (mobile)
-    function toggleNotice() {
-        const noticeContent = document.getElementById('notice-content');
-        const noticeChevron = document.getElementById('notice-chevron');
-        
-        if (noticeContent.classList.contains('hidden')) {
-            noticeContent.classList.remove('hidden');
-            noticeChevron.style.transform = 'rotate(180deg)';
-        } else {
-            noticeContent.classList.add('hidden');
-            noticeChevron.style.transform = 'rotate(0deg)';
-        }
     }
 
     // Image Modal functionality
